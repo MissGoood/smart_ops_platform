@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>监控数据实时大屏</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Microsoft YaHei', sans-serif;
+            background: #0a0e27;
+            color: #fff;
+            padding: 20px;
+        }
+        .header {
+            text-align: center;
+            padding: 20px;
+            background: linear-gradient(135deg, #1a1f3a, #0d1130);
+            border-radius: 10px;
+            margin-bottom: 20px;
+        }
+        .header h1 { font-size: 28px; color: #00d4ff; }
+        .status {
+            display: inline-block;
+            padding: 5px 15px;
+            border-radius: 20px;
+            margin-top: 10px;
+            font-size: 14px;
+        }
+        .connected { background: #00ff88; color: #000; }
+        .disconnected { background: #ff4444; color: #fff; }
+
+        .metrics {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 15px;
+            margin-bottom: 20px;
+        }
+        .metric-card {
+            background: linear-gradient(135deg, #1a1f3a, #141832);
+            border-radius: 10px;
+            padding: 20px;
+            text-align: center;
+            border: 1px solid #2a2f4a;
+        }
+        .metric-card h3 {
+            color: #8892b0;
+            font-size: 14px;
+            margin-bottom: 10px;
+        }
+        .metric-card .value {
+            font-size: 48px;
+            font-weight: bold;
+            margin: 10px 0;
+        }
+        .metric-card .unit {
+            font-size: 16px;
+            color: #8892b0;
+        }
+
+        .cpu .value { color: #00d4ff; }
+        .memory .value { color: #ff6b6b; }
+        .disk .value { color: #ffd93d; }
+        .network .value { color: #6bff6b; }
+
+        .alerts {
+            background: #1a1f3a;
+            border-radius: 10px;
+            padding: 20px;
+            min-height: 150px;
+            border: 1px solid #2a2f4a;
+        }
+        .alerts h3 { color: #ff6b6b; margin-bottom: 10px; }
+        .alert-item {
+            padding: 10px;
+            margin: 5px 0;
+            border-radius: 5px;
+            animation: blink 1s infinite;
+        }
+        .alert-critical { background: rgba(255,0,0,0.2); border-left: 3px solid #ff0000; }
+        .alert-warning { background: rgba(255,255,0,0.2); border-left: 3px solid #ffff00; }
+
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .log {
+            background: #1a1f3a;
+            border-radius: 10px;
+            padding: 20px;
+            margin-top: 20px;
+            max-height: 300px;
+            overflow-y: auto;
+            border: 1px solid #2a2f4a;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            color: #00d4ff;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🖥️ 智能运维监控大屏</h1>
+        <div id="connectionStatus" class="status disconnected">
+            ⚫ 未连接
+        </div>
+    </div>
+
+    <div class="metrics">
+        <div class="metric-card cpu">
+            <h3>CPU 使用率</h3>
+            <div class="value" id="cpuValue">--</div>
+            <div class="unit">%</div>
+        </div>
+        <div class="metric-card memory">
+            <h3>内存使用率</h3>
+            <div class="value" id="memValue">--</div>
+            <div class="unit">%</div>
+        </div>
+        <div class="metric-card disk">
+            <h3>磁盘使用率</h3>
+            <div class="value" id="diskValue">--</div>
+            <div class="unit">%</div>
+        </div>
+        <div class="metric-card network">
+            <h3>网络流量</h3>
+            <div class="value" id="netValue">--</div>
+            <div class="unit">MB/s</div>
+        </div>
+    </div>
+
+    <div class="alerts">
+        <h3>🚨 实时告警</h3>
+        <div id="alertsContainer">
+            <p style="color: #8892b0;">暂无告警</p>
+        </div>
+    </div>
+
+    <div class="log">
+        <h3>📋 数据日志</h3>
+        <div id="logContainer"></div>
+    </div>
+
+    <script>
+        const WS_URL = 'ws://127.0.0.1:8888/ws/monitor';
+        let ws = null;
+
+        // 连接 WebSocket
+        function connect() {
+            ws = new WebSocket(WS_URL);
+
+            ws.onopen = function() {
+                console.log('✅ WebSocket 连接成功');
+                document.getElementById('connectionStatus').textContent = '🟢 已连接';
+                document.getElementById('connectionStatus').className = 'status connected';
+                addLog('✅ 连接成功');
+            };
+
+            ws.onmessage = function(event) {
+                const data = JSON.parse(event.data);
+                handleMessage(data);
+            };
+
+            ws.onclose = function() {
+                console.log('🔴 WebSocket 断开');
+                document.getElementById('connectionStatus').textContent = '🔴 已断开';
+                document.getElementById('connectionStatus').className = 'status disconnected';
+                addLog('🔴 连接断开，5秒后重连...');
+
+                // 自动重连
+                setTimeout(connect, 5000);
+            };
+
+            ws.onerror = function(error) {
+                console.error('连接错误:', error);
+                addLog('❌ 连接错误');
+            };
+        }
+
+        // 处理收到的消息
+        function handleMessage(data) {
+            if (data.type === 'welcome') {
+                addLog('📡 ' + data.message);
+            }
+            else if (data.type === 'monitor_data') {
+                updateMetrics(data.metrics);
+                updateAlerts(data.alerts);
+                addLog(`📊 CPU:${data.metrics.cpu}% | 内存:${data.metrics.memory}% | 磁盘:${data.metrics.disk}%`);
+            }
+            else if (data.type === 'pong') {
+                addLog('💓 心跳响应');
+            }
+        }
+
+        // 更新指标显示
+        function updateMetrics(metrics) {
+            document.getElementById('cpuValue').textContent = metrics.cpu;
+            document.getElementById('memValue').textContent = metrics.memory;
+            document.getElementById('diskValue').textContent = metrics.disk;
+            document.getElementById('netValue').textContent = metrics.network;
+        }
+
+        // 更新告警
+        function updateAlerts(alerts) {
+            const container = document.getElementById('alertsContainer');
+
+            if (alerts.length === 0) {
+                container.innerHTML = '<p style="color: #8892b0;">暂无告警</p>';
+                return;
+            }
+
+            container.innerHTML = alerts.map(a => `
+                <div class="alert-item alert-${a.level}">
+                    ${a.message} (当前值: ${a.value})
+                </div>
+            `).join('');
+        }
+
+        // 添加日志
+        function addLog(message) {
+            const container = document.getElementById('logContainer');
+            const time = new Date().toLocaleTimeString();
+            container.innerHTML += `<div>[${time}] ${message}</div>`;
+            container.scrollTop = container.scrollHeight;
+        }
+
+        // 页面加载时连接
+        connect();
+    </script>
+</body>
+</html>

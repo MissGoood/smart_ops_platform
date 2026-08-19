@@ -1,0 +1,30 @@
+version: '3.8'
+
+services:
+  django:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.django
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/django_app:/app
+    command: python manage.py runserver 0.0.0.0:8000
+
+  flask:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.flask
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./backend/flask_service:/app
+
+  tornado:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.tornado
+    ports:
+      - "8888:8888"
+    volumes:
+      - ./backend/tornado_service:/app
